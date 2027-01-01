@@ -1,6 +1,6 @@
 # Misura parametri
 
-Versione 1.0.1
+Versione 1.0.2
 
 App per segnare peso, pressione, battiti e fibrillazione di due persone su iPad e iPhone, con sincronizzazione in diretta e uso senza internet.
 
@@ -28,10 +28,14 @@ Si può usare lo stesso database di Spese di casa: i dati restano separati (`spe
 3. Nell'app: Impostazioni, incolla l'indirizzo del database, Attiva.
 4. Copia il link e aprilo (o incollalo in Impostazioni) sull'altro dispositivo.
 
+Il codice si toglie da solo dall'indirizzo dopo l'apertura. Se l'app è già sulla schermata Home, incolla il link in Impostazioni.
+
 Chi ha il link vede e modifica le misure: non va pubblicato.
 
 ## Regole di lavoro
 
+- `regole-firebase.json` è lo stesso file in `spese` e `salute` e vale per tutte e due: tenerli uguali.
+- La pagina carica solo i propri file e parla solo con Firebase (`Content-Security-Policy` in `index.html`).
 - A ogni modifica alzare la versione in `app.js`, `sw.js` e qui.
 - Non cambiare le chiavi `misure-di-casa-v1` e `misure-di-casa-collegamento`: contengono i dati (il nome vecchio dell'app era Misure di casa).
 - Mai mettere misure, nomi, link o codici nel repository.

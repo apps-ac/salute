@@ -1,5 +1,5 @@
 'use strict';
-const VERSIONE='1.0.1';
+const VERSIONE='1.0.2';
 const $=i=>document.getElementById(i),K='misure-di-casa-v1',KC='misure-di-casa-collegamento',p2=n=>String(n).padStart(2,'0');
 const M='gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre'.split(' ');
 const G='domenica lunedì martedì mercoledì giovedì venerdì sabato'.split(' ');
@@ -12,6 +12,8 @@ const casuale=n=>[...crypto.getRandomValues(new Uint8Array(n))].map(b=>'abcdefgh
 /* ---------- Dati ----------
    S.r: ogni voce ha un percorso e un campo u (ora della modifica): vince la modifica piu recente. x:1 = eliminata.
    "m/AAAA-MM-GG-a" misure di un giorno e di una persona (a o b): p peso, s massima, d minima, b battiti, f fibrillazione, n nota
+   t: ora della modifica di ogni valore (p, s = pressione, b, f, n), se diversa da u: due dispositivi
+   che segnano valori diversi dello stesso giorno si uniscono. Senza t vale u per tutto.
    "p/a", "p/b" nomi delle persone
    S.q: percorsi ancora da mandare agli altri dispositivi.
    P e D si ricavano da S.r con ricava(). */
@@ -19,21 +21,49 @@ let S,D={},P=[['a','',1],['b','',0]];
 const LIM={p:['peso',20,250],s:['massima',50,280],d:['minima',30,180],b:['battiti',25,250]};
 const okMis=x=>{for(const c in LIM)if(x[c]!==undefined&&!(typeof x[c]==='number'&&x[c]>=LIM[c][1]&&x[c]<=LIM[c][2]))return false;return(x.s===undefined)===(x.d===undefined)&&(x.s===undefined||x.s>x.d)&&(x.f===undefined||typeof x.f==='boolean')&&(x.n===undefined||typeof x.n==='string'&&x.n.length<=200)};
 const CAMPI=['p','s','d','b','f','n'];
+const GR={p:['p'],s:['s','d'],b:['b'],f:['f'],n:['n']},J=JSON.stringify;
+const ora=(r,g)=>!r?0:r.t?r.t[g]||0:r.u,val=(r,g)=>J(GR[g].map(c=>r?.[c]??null)),prendi=(o,r,g)=>{for(const c of GR[g])if(r?.[c]!==undefined)o[c]=r[c];else delete o[c]};
+// Ore dei singoli valori, in ordine fisso; niente se sono tutte uguali a u
+function ore(r){if(!r.t||typeof r.t!=='object')return{};const t={};let pari=true;for(const g in GR){const q=r.t[g],h=Number.isSafeInteger(q)&&q>0?q:val(r,g)===val(null,g)?0:r.u;if(h)t[g]=h;if(h!==r.u)pari=false}return pari?{}:{t}}
+// Unisce due versioni dello stesso giorno: per ogni valore vince il piu recente
+function fondi(p,a,b){const o={u:Math.max(a.u,b.u),t:{}};for(const g in GR){const x=ora(a,g),y=ora(b,g),w=x>y||x===y&&val(a,g)>=val(b,g)?a:b;prendi(o,w,g);if(ora(w,g))o.t[g]=ora(w,g)}
+  if(!CAMPI.some(c=>o[c]!==undefined))o.x=1;return valida(p,o)}
 function valida(p,r){if(!r||typeof r!=='object'||!Number.isSafeInteger(r.u))return null;
   const m=p.match(/^m\/(\d{4})-(\d\d)-(\d\d)-[ab]$/);
-  if(m){if(r.x)return{u:r.u,x:1};const mi=+m[2],g=+m[3];if(mi<1||mi>12||g<1||g>new Date(+m[1],mi,0).getDate()||!okMis(r))return null;const o={u:r.u};for(const c of CAMPI)if(r[c]!==undefined)o[c]=r[c];return Object.keys(o).length>1?o:null}
+  if(m){if(r.x)return{u:r.u,x:1,...ore({u:r.u,t:r.t})};const mi=+m[2],g=+m[3];if(mi<1||mi>12||g<1||g>new Date(+m[1],mi,0).getDate()||!okMis(r))return null;const o={u:r.u};for(const c of CAMPI)if(r[c]!==undefined)o[c]=r[c];return Object.keys(o).length>1?{...o,...ore(r)}:null}
   if(/^p\/[ab]$/.test(p))return typeof r.n==='string'&&r.n&&r.n.length<=40?{u:r.u,n:r.n}:null;
   return null}
 function ricava(){D={};for(const p in S.r)if(p[0]==='m'&&!S.r[p].x)(D[p.slice(2,12)]=D[p.slice(2,12)]||{})[p[13]]=S.r[p];for(const q of P)q[1]=S.r['p/'+q[0]]?.n||''}
 const nomiOk=()=>P.every(p=>p[1]);
-function carica(){S={r:{},q:{}};try{const o=JSON.parse(localStorage.getItem(K));if(o&&o.r){for(const p in o.r){const r=valida(p,o.r[p]);if(r)S.r[p]=r}S.q=o.q||{}}}catch{}ricava()}
-function salva(){try{localStorage.setItem(K,JSON.stringify(S));return true}catch{avviso('Memoria piena: modifica non salvata');return false}}
-let prima=null;
-function scrivi(m){const v={};for(const p in m){v[p]=S.r[p]||null;S.r[p]={...m[p],u:Math.max(Date.now(),(S.r[p]?.u||0)+1)};S.q[p]=1}const ok=salva();Sinc.manda();return ok?v:null}
-function cambia(msg,m){prima=scrivi(m);disegna();if(prima)avviso(msg,true)}
-function annulla(){if(!prima)return;const m={};for(const p in prima)m[p]=prima[p]||{x:1};prima=null;scrivi(m);disegna();$('toast').hidden=true}
+// rotto: testo salvato che non si riesce a leggere (niente viene sovrascritto finche non si sceglie cosa fare).
+// S.z: singole voci non valide, tenute da parte e incluse nella copia di sicurezza.
+let rotto=null;
+const ogg=o=>!!o&&typeof o==='object'&&!Array.isArray(o),vuoto=()=>({r:{},q:{},z:{}});
+function carica(){S=vuoto();rotto=null;let t=null,o;try{t=localStorage.getItem(K)}catch{}
+  if(t!==null){try{o=JSON.parse(t)}catch{}
+    if(!ogg(o)||!ogg(o.r))rotto=t;
+    else{for(const p in o.r){const r=valida(p,o.r[p]);if(r)S.r[p]=r;else S.z[p]=o.r[p]}
+      if(ogg(o.z))for(const p in o.z)if(!S.r[p]){const r=valida(p,o.z[p]);if(r){S.r[p]=r;S.q[p]=1}else S.z[p]=o.z[p]}
+      if(ogg(o.q))for(const p in o.q)if(S.r[p])S.q[p]=1}}
+  ricava()}
+function salva(){if(rotto!==null)return false;try{localStorage.setItem(K,JSON.stringify(S));return true}catch{avviso('Memoria piena: modifica non salvata');return false}}
+let prima=null,dopo=null;
+function scrivi(m){ // m: {percorso: dati}. Ritorna i valori di prima, per "Annulla", o null se non salvata.
+  const v={},q={...S.q};for(const p in m){const l=v[p]=S.r[p]||null,u=Math.max(Date.now(),(l?.u||0)+1);
+    if(p[0]!=='m')S.r[p]={n:m[p].n,u};else if(m[p].x)S.r[p]={u,x:1};
+    else{const o={u,t:{}};for(const g in GR){prendi(o,m[p],g);const h=val(o,g)!==val(l,g)?u:ora(l,g);if(h)o.t[g]=h}S.r[p]=valida(p,o)}
+    S.q[p]=1}
+  if(!salva()){for(const p in v)if(v[p])S.r[p]=v[p];else delete S.r[p];S.q=q;return null} // non salvata: si torna a prima
+  for(const p in m)delete S.z[p];Sinc.manda();return v}
+function cambia(msg,m){const v=scrivi(m);if(v){prima=v;dopo={};for(const p in m)dopo[p]=S.r[p]}disegna();if(v)avviso(msg,true);return!!v}
+// Annulla solo cio che ha cambiato questo dispositivo: i valori arrivati dopo dagli altri restano
+function annulla(){if(!prima)return;const m={};for(const p in prima){if(p[0]!=='m'){if(prima[p])m[p]=prima[p];continue}
+    const o={},l=S.r[p];for(const g in GR)prendi(o,val(prima[p],g)!==val(dopo[p],g)&&val(l,g)===val(dopo[p],g)?prima[p]:l,g);m[p]=Object.keys(o).length?o:{x:1}}
+  if(!scrivi(m))return;prima=null;disegna();$('toast').hidden=true}
 const date=()=>Object.keys(D).sort(),del=k=>date().filter(d=>d.startsWith(k));
 const eliminaG=d=>{const m={};for(const[k]of P)if(D[d]?.[k])m[`m/${d}-${k}`]={x:1};if(Object.keys(m).length)cambia(`Eliminato: ${gs(d)} ${+d.slice(8)} ${M[+d.slice(5,7)-1]}`,m)};
+
+const conLimite=(u,o,ms)=>{const c=new AbortController,t=setTimeout(()=>c.abort(),ms);return fetch(u,{...o,signal:c.signal}).finally(()=>clearTimeout(t))};
 
 /* ---------- Sincronizzazione (Firebase Realtime Database) ---------- */
 const Sinc={col:null,es:null,pronto:false,stato:'',tentativo:0,battito:0,inVolo:false,
@@ -45,30 +75,40 @@ const Sinc={col:null,es:null,pronto:false,stato:'',tentativo:0,battito:0,inVolo:
   base(){return`${this.col.u}/misure/${this.col.c}.json`},
   di(s){this.stato=s;mostraStato()},
   chiudi(){clearTimeout(this.tentativo);this.es?.close();this.es=null;this.pronto=false},
-  apri(){this.chiudi();if(!this.col)return this.di('');if(!navigator.onLine)return this.di('In attesa di internet');
+  apri(){this.chiudi();if(rotto!==null)return;if(!this.col)return this.di('');if(!navigator.onLine)return this.di('In attesa di internet');
     this.battito=Date.now();this.di('Collegamento in corso');const es=this.es=new EventSource(this.base());
     const ric=e=>{if(es!==this.es)return;this.battito=Date.now();let o;try{o=JSON.parse(e.data)}catch{return}if(!o)return;const iniz=!this.pronto&&e.type==='put'&&o.path==='/';this.unisci(o.path,o.data,iniz);if(iniz){this.pronto=true}this.manda()};
     es.addEventListener('put',ric);es.addEventListener('patch',ric);es.addEventListener('keep-alive',()=>this.battito=Date.now());
     for(const t of['cancel','auth_revoked'])es.addEventListener(t,()=>this.errore(es));es.onerror=()=>this.errore(es)},
   async errore(es){if(es!==this.es)return;this.chiudi();let m='In attesa di internet';
-    try{const r=await fetch(this.base()+'?shallow=true',{cache:'no-store'});m=r.status===401||r.status===403?'Accesso negato: controlla le regole del database':r.status===404?'Database non trovato: controlla l\'indirizzo':'Collegamento in corso'}catch{}
+    try{const r=await conLimite(this.base()+'?shallow=true',{cache:'no-store'},15000);m=r.status===401||r.status===403?'Accesso negato: controlla le regole del database':r.status===404?'Database non trovato: controlla l\'indirizzo':'Collegamento in corso'}catch{}
     if(this.es||!this.col)return;this.di(m);clearTimeout(this.tentativo);this.tentativo=setTimeout(()=>this.apri(),8000)},
   unisci(path,dati,iniziale){ // porta tutto a "gruppo/id" e tiene la modifica piu recente
     const arr={},giu=(p,d)=>{const s=p.split('/').filter(Boolean);if(s.length>=2){if(s.length===2)arr[s.join('/')]=d;return}if(d&&typeof d==='object')for(const k in d)giu(s.concat(k).join('/'),d[k])};giu(path,dati);
+    if(iniziale&&this.col.n)this.primaVolta(arr);
     let cambi=0;for(const p in arr){const r=valida(p,arr[p]);if(!r)continue;const l=S.r[p];
-      if(!l||r.u>l.u||r.u===l.u&&JSON.stringify(r)>JSON.stringify(l)){S.r[p]=r;delete S.q[p];cambi++}else if(l.u===r.u)delete S.q[p];else S.q[p]=1}
+      if(l&&p[0]==='m'){const o=fondi(p,l,r);if(J(o)!==J(l)){S.r[p]=o;cambi++}if(J(o)===J(r))delete S.q[p];else S.q[p]=1;continue}
+      if(!l||r.u>l.u||r.u===l.u&&JSON.stringify(r)>JSON.stringify(l)){S.r[p]=r;delete S.q[p];delete S.z[p];cambi++}else if(l.u===r.u)delete S.q[p];else S.q[p]=1}
     if(iniziale)for(const p in S.r)if(!(p in arr))S.q[p]=1;
     salva();if(cambi)disegna()},
+  primaVolta(arr){ // appena collegato: valgono i nomi del gruppo, e le misure di qui vanno alla persona giusta
+    const n=(r,k)=>(r?.n||'').trim().toLowerCase(),[ra,rb]=['p/a','p/b'].map(p=>valida(p,arr[p]||null)),la=S.r['p/a'],lb=S.r['p/b'];
+    if(ra&&rb){const mie=Object.keys(S.r).filter(p=>p[0]==='m');
+      if(la&&lb&&mie.length){const dritti=n(la)===n(ra)||n(lb)===n(rb),storti=n(la)===n(rb)||n(lb)===n(ra);
+        if(storti&&!dritti||storti===dritti&&!confirm(`Nel gruppo i nomi sono ${ra.n} e ${rb.n}, qui ${la.n} e ${lb.n}.\n\n${la.n} è ${ra.n}?\n\nOK = sì. Annulla = no, è ${rb.n}.`)){
+          const r={};for(const p in S.r)r[p[0]==='m'?p.slice(0,-1)+(p.endsWith('a')?'b':'a'):p]=S.r[p];S.r=r}}
+      delete S.r['p/a'];delete S.r['p/b'];S.q={};for(const p in S.r)S.q[p]=1;prima=null;ricava()}
+    delete this.col.n;try{localStorage.setItem(KC,J(this.col))}catch{}},
   async manda(){if(!this.col)return;if(!this.pronto||this.inVolo)return mostraStato();
     const ps=Object.keys(S.q).filter(p=>S.r[p]).slice(0,400);if(!ps.length)return this.di('Sincronizzato');
     this.inVolo=true;this.di('Invio in corso');const b={},c=this.col;for(const p of ps)b[p]=S.r[p];let ok=false;
-    try{const r=await fetch(this.base()+'?print=silent',{method:'PATCH',body:JSON.stringify(b)});ok=r.ok}catch{}
+    try{const r=await conLimite(this.base()+'?print=silent',{method:'PATCH',body:JSON.stringify(b)},30000);ok=r.ok}catch{}
     this.inVolo=false;if(c!==this.col)return;
     if(!ok)return this.errore(this.es);
     for(const p of ps)if(S.r[p]?.u===b[p].u)delete S.q[p];salva();this.manda()},
-  collega(u,c){this.chiudi();this.col={u,c};try{localStorage.setItem(KC,JSON.stringify(this.col))}catch{}for(const p in S.r)S.q[p]=1;salva();this.apri();disegna()},
+  collega(u,c){this.chiudi();this.col={u,c,n:1};try{localStorage.setItem(KC,JSON.stringify(this.col))}catch{}for(const p in S.r)S.q[p]=1;salva();this.apri();disegna()},
   scollega(){this.chiudi();this.col=null;try{localStorage.removeItem(KC)}catch{}this.di('');disegna()},
-  link(){return location.href.split('#')[0]+'#collega='+btoa(JSON.stringify(this.col)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')},
+  link(){return location.href.split('#')[0]+'#collega='+btoa(JSON.stringify({u:this.col.u,c:this.col.c})).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')},
   leggiLink(t){const m=String(t).match(/#collega=([\w-]+)/);if(!m)return null;try{const o=JSON.parse(atob(m[1].replace(/-/g,'+').replace(/_/g,'/'))),u=this.url(o.u);return u&&/^[a-z0-9]{24,64}$/.test(o.c)?{u,c:o.c}:null}catch{return null}}};
 
 /* ---------- Schermate: elenco e testata ---------- */
@@ -113,7 +153,7 @@ function grafici(){
 const ro=new ResizeObserver(()=>{if(vista==='gra')disegnaGr()});ro.observe($('gr'));
 
 /* ---------- Nota ---------- */
-const rn=(n,x)=>[n.toUpperCase()+(x?.p?' '+kg(x.p):''),x?.s&&x.s+'/'+x.d,x?.b,x?.f&&'F. A.',x?.n].filter(Boolean).join('   ');
+const rn=(n,x)=>[n.toUpperCase()+(x?.p?' '+kg(x.p):''),x?.s&&x.s+'/'+x.d,x?.b&&(x.s?x.b:x.b+' battiti'),x?.f===true?'F. A.':x?.f===false&&'No F. A.',x?.n&&(/\d|^(no\s+)?f\s*\.?\s*a\b|^"/i.test(x.n)?`"${x.n}"`:x.n)].filter(Boolean).join('   ');
 const mesiE=()=>per==='mese'?[mese]:[...new Set(del(mese.slice(0,4)).map(d=>d.slice(0,7)))];
 const unMese=k=>{const a=del(k);return'\u00a0'.repeat(28)+[...M[+k.slice(5)-1].toUpperCase()].join(' ')+'  '+[...k.slice(0,4)].join(' ')+'\n\n'+a.map(d=>`${gs(d).toUpperCase()} ${+d.slice(8)} ${M[+k.slice(5)-1].toUpperCase()}\n`+P.map(([p,n])=>rn(n,D[d][p])).join('\n')).join('\n\n')};
 const comeNota=()=>mesiE().filter(k=>del(k).length).map(unMese).join('\n\n\n');
@@ -121,9 +161,10 @@ function leggi(t){let anno=+mese.slice(0,4),d=null;const o={},no=[];
   for(const r of t.split('\n')){const l=r.replace(/[\u200b\ufeff]/g,'').replace(/\u00a0/g,' ').trim();if(!l)continue;let m=l.replace(/\s/g,'').toLowerCase().match(/^([a-z]+)(20\d\d)$/);if(m&&M.includes(m[1])){anno=+m[2];continue}
     m=l.toLowerCase().match(/^(?:[a-zì]+\s+)?(\d{1,2})\s+([a-z]+)(?:\s+(20\d\d))?$/);if(m&&M.includes(m[2])){const mi=M.indexOf(m[2]),y=+(m[3]||anno);d=+m[1]>=1&&+m[1]<=new Date(y,mi+1,0).getDate()?`${y}-${p2(mi+1)}-${p2(m[1])}`:null;if(!d)no.push(l);continue}
     const p=P.find(p=>{const n=p[1].toLowerCase();return n&&l.toLowerCase().startsWith(n)&&!/[a-zà-ù]/i.test(l[n.length]||'')});if(!p||!d){no.push(l);continue}
-    let s=l.slice(p[1].length).trim();const x={};s=s.replace(/^(\d{1,3}(?:[.,]\d)?)(?![\d/.,])/,(_,a)=>{x.p=num(a);return''}).trim().replace(/^(\d{2,3})\s*\/\s*(\d{2,3})/,(_,a,b)=>{x.s=+a;x.d=+b;return''}).trim();
-    if(x.s)s=s.replace(/^(\d{2,3})(?!\d)/,(_,a)=>{x.b=+a;return''}).trim();s=s.replace(/^f\s*\.?\s*a\b\.?/i,()=>{x.f=true;return''}).trim();
-    if(/\d/.test(s)||!okMis(x)){no.push(l);continue}if(s)x.n=s.slice(0,200);if(Object.keys(x).length)(o[d]=o[d]||{})[p[0]]=x}
+    let s=l.slice(p[1].length).trim();const x={};s=s.replace(/^(\d{1,3}(?:[.,]\d)?)(?![\d/.,]|\s*battiti\b)/i,(_,a)=>{x.p=num(a);return''}).trim().replace(/^(\d{2,3})\s*\/\s*(\d{2,3})/,(_,a,b)=>{x.s=+a;x.d=+b;return''}).trim();
+    if(x.s)s=s.replace(/^(\d{2,3})(?!\d)/,(_,a)=>{x.b=+a;return''}).trim();else s=s.replace(/^(\d{2,3})\s*battiti\b/i,(_,a)=>{x.b=+a;return''}).trim();
+    s=s.replace(/^(no\s+)?f\s*\.?\s*a\b\.?/i,(_,a)=>{x.f=!a;return''}).trim();const tra=s.match(/^"(.*)"$/);
+    if(!tra&&/\d/.test(s)||!okMis(x)){no.push(l);continue}if(tra)s=tra[1];if(s)x.n=s.slice(0,200);if(Object.keys(x).length)(o[d]=o[d]||{})[p[0]]=x}
   return{o,no}}
 let nuovi={};
 function notaV(){const vuota=!$('nota').value.trim(),{o,no}=leggi($('nota').value);nuovi={};let gia=0;const V={};
@@ -136,7 +177,7 @@ function notaV(){const vuota=!$('nota').value.trim(),{o,no}=leggi($('nota').valu
 const TAB=[['mis','Misure'],['gra','Grafici'],['nota','Nota'],['esp','Esporta']];
 function coper(){$('sr').innerHTML=P.map(([k,n])=>{const u=c=>date().filter(d=>D[d][k]?.[c]).at(-1),dp=u('p'),ds=u('s'),y=ds&&D[ds][k],g=d=>`${gs(d)} ${+d.slice(8)} ${M[+d.slice(5,7)-1]}`;
   return n?`<div><span>${esc(n)}</span><b>${dp?kg(D[dp][k].p)+'<small>kg</small>':'–'}</b><p>${dp?cap(g(dp)):'Nessun peso'}</p>${y?`<p>${[y.s+'/'+y.d,y.b&&y.b+' battiti',y.f===true?'F.\u00a0A.':y.f===false?'no\u00a0F.\u00a0A.':''].filter(Boolean).join(', ')}${ds!==dp?', '+g(ds):''}</p>`:''}</div>`:''}).join('')}
-function mostraStato(){const n=Object.keys(S.q).length,s=Sinc.col?Sinc.stato+(n&&!/^(Invio|Sincr)/.test(Sinc.stato)?` (${n} da inviare)`:''):'';$('stato').textContent=s;$('sstato').textContent=s||'Non attiva: i dati stanno solo su questo dispositivo.';$('sstato').className=/negato|non trovato/.test(s)?'ko':'ok'}
+function mostraStato(){const z=Object.keys(S.z).length;$('scarti').hidden=!z;$('scarti').textContent=z===1?'1 voce non leggibile: tenuta da parte, è nella copia di sicurezza.':z+' voci non leggibili: tenute da parte, sono nella copia di sicurezza.';const n=Object.keys(S.q).length,s=Sinc.col?Sinc.stato+(n&&!/^(Invio|Sincr)/.test(Sinc.stato)?` (${n} da inviare)`:''):'';$('stato').textContent=s;$('sstato').textContent=s||'Non attiva: i dati stanno solo su questo dispositivo.';$('sstato').className=/negato|non trovato/.test(s)?'ko':'ok'}
 function disegna(){ricava();const chiede=cambiaNomi||!nomiOk();
   $('testa').hidden=vista==='nota'||vista==='imp'||vista==='mis'&&chiede;testa();$('ult').hidden=vista!=='mis';
   $('nav').innerHTML=TAB.map(([k,n])=>`<button data-v="${k}" aria-current="${k===vista}">${n}</button>`).join('');for(const k of[...TAB.map(t=>t[0]),'imp'])$('v-'+k).hidden=k!==vista;
@@ -176,14 +217,15 @@ function swipe(box,via){
     if(!r)return;if(e.target.closest('.rm')){togli(r);e.stopPropagation()}else if(+r.dataset.x){close();e.stopPropagation()}},true)}
 
 /* ---------- Inserimento ---------- */
-let edit=null,daLista=false,toccato=false,fa={},conf='';
-function campi(d){const x=D[d]||{};edit=D[d]?d:null;toccato=false;fa={};conf='';$('err').hidden=true;$('salva').textContent='Salva';$('dt').textContent=edit?'Correggi le misure':'Nuove misure';$('del').hidden=!edit;
+let edit=null,base={},giornoC='',daLista=false,toccato=false,fa={},conf='';
+function campi(d){const x=D[d]||{};edit=D[d]?d:null;base={...x};giornoC=d;toccato=false;fa={};conf='';$('err').hidden=true;$('salva').textContent='Salva';$('dt').textContent=edit?'Correggi le misure':'Nuove misure';$('del').hidden=!edit;
   const ult=(k,c)=>{const g=date().filter(y=>y<d&&D[y][k]?.[c]).at(-1);return g?D[g][k][c]:''};
   $('campi').innerHTML=P.map(([k,n,pr])=>{const y=x[k]||{},v=c=>y[c]?kg(y[c]):'',I=(c,l,m)=>`<input class="num" id="${k}-${c}" aria-label="${l} ${esc(n)}" inputmode="${m}" autocomplete="off" maxlength="5" value="${v(c)}" placeholder="${ult(k,c)?kg(ult(k,c)):''}">`;if(typeof y.f==='boolean')fa[k]=y.f;const ap=pr||ult(k,'s')||y.s||y.b||typeof y.f==='boolean';
     return`<fieldset><legend>${esc(n)}</legend><p class="l">Peso (kg)</p>${I('p','Peso','decimal')}<button type="button" class="sec" data-ap="${k}" style="margin-top:12px"${ap?' hidden':''}>Aggiungi anche la pressione</button><div id="x-${k}"${ap?'':' hidden'}><p class="l">Pressione (massima / minima)</p><div class="pr">${I('s','Massima','numeric')}<span>/</span>${I('d','Minima','numeric')}</div><div class="due"><div><p class="l">Battiti</p>${I('b','Battiti','numeric')}</div><div><p class="l">Fibrillazione</p><div class="chips" data-fa="${k}"><button type="button" data-f="1" aria-pressed="${y.f===true}">Sì</button><button type="button" data-f="0" aria-pressed="${y.f===false}">No</button></div></div></div></div><label for="${k}-n">Nota</label><input id="${k}-n" autocomplete="off" maxlength="200" value="${esc(y.n||'')}" placeholder="Facoltativa"></fieldset>`}).join('')}
 function apri(d,lista){daLista=!!lista;$('data').value=d;$('data').max=oggi();campi(d);$('dlg').showModal();$('dlg').scrollTop=0}
 const errF=(m,id)=>{$('err').textContent=m;$('err').hidden=false;$('err').scrollIntoView({block:'nearest'});if(id)$(id).focus()};
 $('f').onsubmit=e=>{e.preventDefault();const d=$('data').value;if(!/^\d{4}-\d\d-\d\d$/.test(d)||d>oggi())return errF('Controlla il giorno.','data');
+  if(!edit&&d===giornoC&&D[d])edit=d; // arrivato da un altro dispositivo mentre si scriveva
   if(d!==edit&&D[d])return errF(`${cap(gs(d))} ${+d.slice(8)} ci sono già misure: chiudi e tocca quel giorno per correggerle.`,'data');
   const o={},strano=[];
   for(const[k,n]of P){const x={};
@@ -192,10 +234,12 @@ $('f').onsubmit=e=>{e.preventDefault();const d=$('data').value;if(!/^\d{4}-\d\d-
     if(typeof fa[k]==='boolean')x.f=fa[k];const t=$(k+'-n').value.trim();if(t)x.n=t;
     if(x.p){const g=date().filter(y=>y<d&&D[y][k]?.p).at(-1);if(g&&Math.abs(D[g][k].p-x.p)>3)strano.push(`${n}: ${kg(x.p)} kg, l'ultima volta ${kg(D[g][k].p)}.`)}
     if(Object.keys(x).length)o[k]=x}
+  // Valori non toccati qui ma cambiati intanto da un altro dispositivo: restano i nuovi
+  if(edit)for(const[k]of P){const l=D[edit]?.[k];if(!l||l===base[k])continue;const x=o[k]||{};for(const g in GR)if(val(x,g)===val(base[k],g))prendi(x,l,g);if(Object.keys(x).length)o[k]=x}
   if(!Object.keys(o).length)return errF('Scrivi almeno una misura.');
   const s=strano.join(' ');if(s&&conf!==s){conf=s;$('salva').textContent='È giusto, salva';return errF(s+' È giusto?')}
   const m={};for(const[k]of P){const v=D[d]?.[k];if(o[k]){if(!v||CAMPI.some(c=>v[c]!==o[k][c]))m[`m/${d}-${k}`]=o[k]}else if(v)m[`m/${d}-${k}`]={x:1};if(daLista&&edit&&edit!==d&&D[edit]?.[k])m[`m/${edit}-${k}`]={x:1}}
-  const cor=!!edit;$('dlg').close();mese=d.slice(0,7);sel=null;if(Object.keys(m).length)cambia(cor?'Misure corrette':'Misure salvate',m)};
+  const m0=mese;mese=d.slice(0,7);sel=null;if(Object.keys(m).length&&!cambia(edit?'Misure corrette':'Misure salvate',m)){mese=m0;disegna();return errF('Memoria piena: misure non salvate.')}$('dlg').close()};
 // Cambiando giorno: se non si e scritto niente mostra quel giorno, altrimenti tiene i numeri gia scritti
 $('data').onchange=()=>{if($('data').value&&!daLista&&!toccato)campi($('data').value)};
 $('campi').oninput=()=>toccato=true;
@@ -213,29 +257,42 @@ swipe($('lista'),eliminaG);
 $('undo').onclick=annulla;
 // Dopo uno swipe veloce il primo click puo perdersi: Annulla risponde al rilascio del dito
 $('undo').onpointerup=e=>{if(!e.button&&$('undo').contains(document.elementFromPoint(e.clientX,e.clientY)))annulla()};
-$('nomi').onsubmit=e=>{e.preventDefault();const t=i=>$(i).value.trim().replace(/\s+/g,' '),a=t('na'),b=t('nb'),er=!a||!b?'Scrivi tutti e due i nomi.':a.toLowerCase()===b.toLowerCase()?'I due nomi devono essere diversi.':'';$('nerr').hidden=!er;$('nerr').textContent=er;if(er)return;cambiaNomi=false;scrivi({'p/a':{n:cap(a)},'p/b':{n:cap(b)}});disegna()};
+$('nomi').onsubmit=e=>{e.preventDefault();const t=i=>$(i).value.trim().replace(/\s+/g,' '),a=t('na'),b=t('nb'),er=!a||!b?'Scrivi tutti e due i nomi.':a.toLowerCase()===b.toLowerCase()?'I due nomi devono essere diversi.':'';$('nerr').hidden=!er;$('nerr').textContent=er;if(er)return;if(!scrivi({'p/a':{n:cap(a)},'p/b':{n:cap(b)}})){$('nerr').textContent='Memoria piena: nomi non salvati.';$('nerr').hidden=false;return}cambiaNomi=false;disegna()};
 $('camb').onclick=()=>{vista='mis';cambiaNomi=true;$('nomi').hidden=true;disegna();scrollTo(0,0)};
-$('importa').onclick=()=>{const n=nuovi,g=new Set(Object.keys(n).map(p=>p.slice(2,12)));if(!g.size)return;$('nota').value='';mese=[...g].sort().at(-1).slice(0,7);vista='mis';cambia(g.size===1?'1 giorno aggiunto':g.size+' giorni aggiunti',n);scrollTo(0,0)};
+$('importa').onclick=()=>{const n=nuovi,g=new Set(Object.keys(n).map(p=>p.slice(2,12)));if(!g.size)return;const m0=mese;mese=[...g].sort().at(-1).slice(0,7);vista='mis';if(!cambia(g.size===1?'1 giorno aggiunto':g.size+' giorni aggiunti',n)){mese=m0;vista='nota';disegna();return}$('nota').value='';scrollTo(0,0)};
 $('copia').onclick=()=>{const t=$('out').textContent;copia(t,t.split('\n').map(l=>`<div>${esc(l).replace(/ {2,}/g,s=>'\u00a0'.repeat(s.length))||'<br>'}</div>`).join(''),'Nota copiata',$('out'))};
 $('cond').onclick=()=>condividi({text:$('out').textContent});
 $('csv').onclick=()=>{const q=s=>'"'+(/^[=+\-@]/.test(s)?"'":'')+s.replace(/"/g,'""')+'"',v=x=>x===undefined?'':kg(x);
   dai(`misure-${per==='mese'?mese:mese.slice(0,4)}.csv`,'\ufeffData;Persona;Peso;Massima;Minima;Battiti;Fibrillazione;Nota\r\n'+del(per==='mese'?mese:mese.slice(0,4)).flatMap(d=>P.filter(p=>D[d][p[0]]).map(([k,n])=>{const x=D[d][k];return[d.split('-').reverse().join('/'),q(n),v(x.p),v(x.s),v(x.d),v(x.b),x.f===true?'Sì':x.f===false?'No':'',q(x.n||'')].join(';')})).join('\r\n')+'\r\n','text/csv')};
 const errC=s=>{$('cerr').hidden=!s;$('cerr').textContent=s};
 $('attiva').onclick=()=>{const u=Sinc.url($('dburl').value);if(!u)return errC("Indirizzo non valido. Deve iniziare con https:// e finire con firebasedatabase.app");errC('');$('dburl').value='';Sinc.collega(u,casuale(32))};
-$('unisci').onclick=()=>{const o=Sinc.leggiLink($('linkin').value);if(!o)return errC('Link non valido: incollalo intero.');errC('');$('linkin').value='';Sinc.collega(o.u,o.c)};
+$('unisci').onclick=()=>{const o=Sinc.leggiLink($('linkin').value);if(!o)return errC('Link non valido: incollalo intero.');errC('');if(!okLink())return;$('linkin').value='';Sinc.collega(o.u,o.c)};
 $('copial').onclick=()=>copia(Sinc.link(),'','Link copiato');$('condl').onclick=()=>condividi({text:Sinc.link()});
 $('stacca').onclick=()=>{if(confirm('Scollegare questo dispositivo? Le misure restano qui, ma non si aggiornano più con gli altri.'))Sinc.scollega()};
-$('bkp').onclick=()=>dai(`copia-misure-${oggi()}.json`,JSON.stringify({app:'misure-di-casa',versione:VERSIONE,r:S.r}),'application/json');
+$('bkp').onclick=()=>dai(`copia-misure-${oggi()}.json`,JSON.stringify({app:'misure-di-casa',versione:VERSIONE,r:S.r,...(Object.keys(S.z).length&&{z:S.z})}),'application/json');
 $('rip').onclick=()=>$('file').click();
-$('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f)return;try{const o=JSON.parse(await f.text());if(o.app!=='misure-di-casa')throw 0;const m={};for(const p in o.r){const r=valida(p,o.r[p]);if(r&&!r.x&&(!S.r[p]||S.r[p].x)){delete r.u;m[p]=r}}
-  const nomi={};for(const p in m)if(p[0]==='p'){nomi[p]=m[p];delete m[p]}if(Object.keys(nomi).length)scrivi(nomi);
-  const n=Object.keys(m).length;if(n)cambia(n===1?'1 misura recuperata':n+' misure recuperate',m);else{disegna();avviso('Nessuna misura da recuperare')}}catch{avviso('File non valido')}};
+$('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f)return;const r0=rotto,dice=s=>{if(r0===null)avviso(s);else{$('rerr').textContent=s;$('rerr').hidden=false}};let o;try{o=JSON.parse(await f.text());if(o.app!=='misure-di-casa'||!ogg(o.r))throw 0}catch{return dice('File non valido')}
+  if(r0!==null){rotto=null;S=vuoto()}
+  const m={};for(const p in o.r){const r=valida(p,o.r[p]);if(r&&!r.x&&(!S.r[p]||S.r[p].x)){delete r.u;m[p]=r}}
+  const tot=Object.keys(m).length,n=Object.keys(m).filter(p=>p[0]==='m').length;let ok=false;if(tot)ok=cambia(n===1?'1 misura recuperata':n?n+' misure recuperate':'Nomi recuperati',m);
+  if(r0!==null){if(ok)return risolto();rotto=r0;S=vuoto();disegna();return dice(tot?'Memoria piena: dati non recuperati':'Nel file non c\'è niente da recuperare')}
+  if(!tot)avviso('Niente da recuperare: c\'è già tutto')};
 $('agg').onclick=async()=>{if(!navigator.onLine)return avviso('Serve internet per aggiornare');try{const r=await navigator.serviceWorker?.getRegistration();await r?.update()}catch{}location.reload()};
-function daLink(){const o=Sinc.leggiLink(location.hash);if(!o||Sinc.col&&Sinc.col.c===o.c&&Sinc.col.u===o.u)return;if(confirm('Collegare questo dispositivo alle misure condivise?')){Sinc.collega(o.u,o.c);avviso('Dispositivo collegato')}}
+function okLink(){const n=Object.keys(S.r).filter(p=>p[0]==='m'&&!S.r[p].x).length;return confirm('Collegare questo dispositivo al gruppo del link?\n\n'+(Sinc.col?'Il collegamento di adesso finisce.\n\n':'')+(n?(n===1?'La misura che è qui viene copiata':`Le ${n} misure che sono qui vengono copiate`)+' nel database del link. ':'')+'Chi ha quel link vede e modifica le misure.')}
+// Il link contiene il codice: letto una volta, si toglie dall'indirizzo
+function daLink(){if(rotto!==null||!location.hash.startsWith('#collega='))return;const o=Sinc.leggiLink(location.hash);history.replaceState(null,'',location.pathname+location.search);
+  if(!o)return avviso('Link non valido');if(Sinc.col&&Sinc.col.c===o.c&&Sinc.col.u===o.u)return;if(okLink()){Sinc.collega(o.u,o.c);avviso('Dispositivo collegato')}}
+
+/* ---------- Dati non leggibili ---------- */
+function mostraRotto(){const d=$('rot');if(rotto===null){if(d.open)d.close();return}$('rnuovo').textContent=Sinc.col?'Riprendi dal database condiviso':'Ricomincia da zero';$('rerr').hidden=true;if(!d.open)d.showModal()}
+const risolto=()=>{mostraRotto();disegna();Sinc.apri();daLink()};
+$('rot').oncancel=e=>e.preventDefault();$('rot').onclose=()=>{if(rotto!==null)mostraRotto()};
+$('rscar').onclick=()=>dai(`dati-rovinati-salute-${oggi()}.txt`,rotto,'text/plain');$('rcop').onclick=()=>$('file').click();
+$('rnuovo').onclick=()=>{if(!confirm('I dati rovinati vengono tolti da questo dispositivo. Hai già salvato il file rovinato?'))return;const r=rotto;rotto=null;S=vuoto();if(!salva()){rotto=r;return}risolto()};
 addEventListener('hashchange',daLink);
-addEventListener('storage',e=>{if(e.key===K){carica();disegna()}});
+addEventListener('storage',e=>{if(e.key===K){carica();disegna();mostraRotto();if(rotto===null&&!Sinc.es)Sinc.apri()}});
 let giornoAperto=oggi();document.addEventListener('visibilitychange',()=>{if(!document.hidden&&oggi()!==giornoAperto){if(mese===giornoAperto.slice(0,7))mese=oggi().slice(0,7);giornoAperto=oggi();disegna()}});
 
-carica();mese=(date().at(-1)||oggi()).slice(0,7);$('ver').textContent='Versione '+VERSIONE;disegna();home(true);Sinc.init();disegna();daLink();
+carica();mese=(date().at(-1)||oggi()).slice(0,7);$('ver').textContent='Versione '+VERSIONE;disegna();home(true);Sinc.init();disegna();mostraRotto();daLink();
 navigator.storage?.persist?.().catch(()=>{});
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
