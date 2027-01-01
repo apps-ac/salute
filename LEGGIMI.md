@@ -1,6 +1,6 @@
 # Misura parametri
 
-Versione 1.0.2
+Versione 1.1.0
 
 App per segnare peso, pressione, battiti e fibrillazione di due persone su iPad e iPhone, con sincronizzazione in diretta e uso senza internet.
 
@@ -31,6 +31,8 @@ Si può usare lo stesso database di Spese di casa: i dati restano separati (`spe
 Il codice si toglie da solo dall'indirizzo dopo l'apertura. Se l'app è già sulla schermata Home, incolla il link in Impostazioni.
 
 Chi ha il link vede e modifica le misure: non va pubblicato.
+
+I dati nel database sono cifrati (`Cif` in `app.js`): la chiave si ricava dal codice del link, che non arriva al database. Quelli in chiaro delle versioni fino alla 1.0.2 vengono presi, rimandati cifrati e poi tolti dal vecchio posto. Tutti i dispositivi devono avere la stessa versione.
 
 ## Regole di lavoro
 
