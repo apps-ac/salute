@@ -1,6 +1,6 @@
-# Misure di casa
+# Misura parametri
 
-Versione 1.0.0
+Versione 1.0.1
 
 App per segnare peso, pressione, battiti e fibrillazione di due persone su iPad e iPhone, con sincronizzazione in diretta e uso senza internet.
 
@@ -33,5 +33,5 @@ Chi ha il link vede e modifica le misure: non va pubblicato.
 ## Regole di lavoro
 
 - A ogni modifica alzare la versione in `app.js`, `sw.js` e qui.
-- Non cambiare le chiavi `misure-di-casa-v1` e `misure-di-casa-collegamento`: contengono i dati.
+- Non cambiare le chiavi `misure-di-casa-v1` e `misure-di-casa-collegamento`: contengono i dati (il nome vecchio dell'app era Misure di casa).
 - Mai mettere misure, nomi, link o codici nel repository.

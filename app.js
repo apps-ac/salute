@@ -1,5 +1,5 @@
 'use strict';
-const VERSIONE='1.0.0';
+const VERSIONE='1.0.1';
 const $=i=>document.getElementById(i),K='misure-di-casa-v1',KC='misure-di-casa-collegamento',p2=n=>String(n).padStart(2,'0');
 const M='gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre'.split(' ');
 const G='domenica lunedì martedì mercoledì giovedì venerdì sabato'.split(' ');
@@ -134,7 +134,8 @@ function notaV(){const vuota=!$('nota').value.trim(),{o,no}=leggi($('nota').valu
 
 /* ---------- Schermate ---------- */
 const TAB=[['mis','Misure'],['gra','Grafici'],['nota','Nota'],['esp','Esporta']];
-function coper(){const d=date().at(-1),x=d&&D[d];$('sr').innerHTML=!d?'<p class="sm">Ancora nessuna misura</p>':`<p class="sm">${cap(gs(d))} ${+d.slice(8)} ${M[+d.slice(5,7)-1]}</p>`+P.filter(p=>x[p[0]]).map(([k,n],i)=>{const y=x[k];return`<p class="t"${i?'':' style="border:0;margin:0;padding-top:0"'}><span>${esc(n)}</span><span>${y.p?kg(y.p)+' kg':''}</span></p>`+(y.s?`<p><span>Pressione</span><b>${y.s}/${y.d}</b></p>`:'')+(y.b?`<p><span>Battiti</span><b>${y.b}</b></p>`:'')+(typeof y.f==='boolean'?`<p><span>Fibrillazione</span><b>${y.f?'Sì':'No'}</b></p>`:'')}).join('')}
+function coper(){$('sr').innerHTML=P.map(([k,n])=>{const u=c=>date().filter(d=>D[d][k]?.[c]).at(-1),dp=u('p'),ds=u('s'),y=ds&&D[ds][k],g=d=>`${gs(d)} ${+d.slice(8)} ${M[+d.slice(5,7)-1]}`;
+  return n?`<div><span>${esc(n)}</span><b>${dp?kg(D[dp][k].p)+'<small>kg</small>':'–'}</b><p>${dp?cap(g(dp)):'Nessun peso'}</p>${y?`<p>${[y.s+'/'+y.d,y.b&&y.b+' battiti',y.f===true?'F.\u00a0A.':y.f===false?'no\u00a0F.\u00a0A.':''].filter(Boolean).join(', ')}${ds!==dp?', '+g(ds):''}</p>`:''}</div>`:''}).join('')}
 function mostraStato(){const n=Object.keys(S.q).length,s=Sinc.col?Sinc.stato+(n&&!/^(Invio|Sincr)/.test(Sinc.stato)?` (${n} da inviare)`:''):'';$('stato').textContent=s;$('sstato').textContent=s||'Non attiva: i dati stanno solo su questo dispositivo.';$('sstato').className=/negato|non trovato/.test(s)?'ko':'ok'}
 function disegna(){ricava();const chiede=cambiaNomi||!nomiOk();
   $('testa').hidden=vista==='nota'||vista==='imp'||vista==='mis'&&chiede;testa();$('ult').hidden=vista!=='mis';
@@ -145,7 +146,7 @@ function disegna(){ricava();const chiede=cambiaNomi||!nomiOk();
   if(vista==='imp'){$('nocol').hidden=!!Sinc.col;$('sicol').hidden=!Sinc.col;$('condl').hidden=!navigator.share}
   coper();mostraStato()}
 function avviso(m,u){$('tmsg').textContent=m;$('undo').hidden=!u;$('toast').hidden=false;clearTimeout(tt);tt=setTimeout(()=>$('toast').hidden=true,7000)}
-function home(si){$('home').hidden=!si;document.querySelectorAll('header,main,nav').forEach(x=>x.inert=si);if(si){$('toast').hidden=true;coper()}}
+function home(si){document.querySelector('meta[name=theme-color]').content=si?'#0b57d0':'#ffffff';$('home').hidden=!si;document.querySelectorAll('header,main,nav').forEach(x=>x.inert=si);if(si){$('toast').hidden=true;coper()}}
 const vai=v=>{vista=v;cambiaNomi=false;home(false);disegna();scrollTo(0,0)};
 const sposta=n=>{const t=new Date(+mese.slice(0,4),+mese.slice(5)-1+n,1);mese=t.getFullYear()+'-'+p2(t.getMonth()+1);sel=null;disegna()};
 async function copia(t,h,msg,el){try{if(!h)throw 0;await navigator.clipboard.write([new ClipboardItem({'text/plain':new Blob([t],{type:'text/plain'}),'text/html':new Blob([h],{type:'text/html'})})]);avviso(msg)}
@@ -230,7 +231,7 @@ $('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f
   const nomi={};for(const p in m)if(p[0]==='p'){nomi[p]=m[p];delete m[p]}if(Object.keys(nomi).length)scrivi(nomi);
   const n=Object.keys(m).length;if(n)cambia(n===1?'1 misura recuperata':n+' misure recuperate',m);else{disegna();avviso('Nessuna misura da recuperare')}}catch{avviso('File non valido')}};
 $('agg').onclick=async()=>{if(!navigator.onLine)return avviso('Serve internet per aggiornare');try{const r=await navigator.serviceWorker?.getRegistration();await r?.update()}catch{}location.reload()};
-function daLink(){const o=Sinc.leggiLink(location.hash);if(!o||Sinc.col&&Sinc.col.c===o.c&&Sinc.col.u===o.u)return;if(confirm('Collegare questo dispositivo alle misure di casa condivise?')){Sinc.collega(o.u,o.c);avviso('Dispositivo collegato')}}
+function daLink(){const o=Sinc.leggiLink(location.hash);if(!o||Sinc.col&&Sinc.col.c===o.c&&Sinc.col.u===o.u)return;if(confirm('Collegare questo dispositivo alle misure condivise?')){Sinc.collega(o.u,o.c);avviso('Dispositivo collegato')}}
 addEventListener('hashchange',daLink);
 addEventListener('storage',e=>{if(e.key===K){carica();disegna()}});
 let giornoAperto=oggi();document.addEventListener('visibilitychange',()=>{if(!document.hidden&&oggi()!==giornoAperto){if(mese===giornoAperto.slice(0,7))mese=oggi().slice(0,7);giornoAperto=oggi();disegna()}});
